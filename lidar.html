@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MR.ROADIEESCAN // Tactical Wireframe Edition</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: { cyber: { dark: '#020617', panel: 'rgba(15, 23, 42, 0.75)', panelActive: 'rgba(30, 58, 138, 0.85)', glow: '#0ea5e9' } },
+                    fontFamily: { mono: ['"Courier New"', 'Courier', 'monospace'] }
+                }
+            }
+        }
+    </script>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <style>
+        body, html { margin: 0; padding: 0; height: 100%; background-color: #020617; overflow: hidden; user-select: none; }
+        
+        .crt-overlay {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.3) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            background-size: 100% 2px, 3px 100%;
+            pointer-events: none; z-index: 9999;
+            box-shadow: inset 0 0 150px rgba(0,0,0,0.95);
+        }
+
+        .glitch-anim { animation: screenGlitch 0.3s cubic-bezier(.25, .46, .45, .94) both infinite; }
+        @keyframes screenGlitch {
+            0%, 100% { transform: translate(0) }
+            20% { transform: translate(-4px, 4px) }
+            40% { transform: translate(-4px, -4px) }
+            60% { transform: translate(4px, 4px) }
+            80% { transform: translate(4px, -4px) }
+        }
+
+        .neon-text { text-shadow: 0 0 8px currentColor, 0 0 20px currentColor; }
+        .glass-panel {
+            backdrop-filter: blur(12px); border: 1px solid rgba(14, 165, 233, 0.3);
+            box-shadow: inset 0 0 20px rgba(14, 165, 233, 0.05), 0 8px 32px rgba(0, 0, 0, 0.6);
+            transition: all 0.3s ease;
+        }
+
+        #webgl-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 0; }
+        .leaflet-container { background: #020617; }
+        
+        /* Tactical Reticle */
+        .reticle {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 100px; height: 100px; border: 1px solid rgba(14, 165, 233, 0.2);
+            border-radius: 50%; pointer-events: none; z-index: 5;
+            transition: border-color 0.3s, transform 0.1s;
+        }
+        .reticle::before { content:''; position:absolute; top: 50%; left: -20px; right: -20px; height: 1px; background: rgba(14, 165, 233, 0.5); }
+        .reticle::after { content:''; position:absolute; left: 50%; top: -20px; bottom: -20px; width: 1px; background: rgba(14, 165, 233, 0.5); }
+    </style>
+</head>
+<body class="text-white">
+
+    <div class="crt-overlay"></div>
+    <div id="webgl-container"></div>
+    <div class="reticle" id="center-reticle"></div>
+
+    <div id="audio-alert" class="absolute top-0 w-full flex justify-center mt-4 z-50 pointer-events-none transition-opacity duration-500">
+        <div class="bg-yellow-500/20 border border-yellow-500 text-yellow-500 px-4 py-1 font-mono text-xs animate-pulse">
+            [ SECURE COMM-LINK AWAITING UPLINK - CLICK TO ENGAGE ]
+        </div>
+    </div>
+
+    <div id="simulation-view" class="relative w-screen h-screen transition-opacity duration-1000">
+        <div class="absolute inset-0 p-6 flex flex-col justify-between pointer-events-none z-10">
+            
+            <div class="flex justify-between items-start">
+                <div class="glass-panel bg-cyber-panel px-6 py-3 border-l-4 border-l-cyan-500 flex items-center gap-4">
+                    <div id="system-status-light" class="w-3 h-3 bg-red-500 rounded-full animate-pulse shadow-[0_0_10px_#ef4444]"></div>
+                    <div>
+                        <h1 class="text-xl font-bold tracking-widest text-white">ROADSCAN<span class="text-cyan-400">OS</span></h1>
+                        <p id="system-status-text" class="text-[10px] text-cyan-300 font-mono">TACTICAL WIREFRAME ENGINE // TARGETING ACTIVE</p>
+                    </div>
+                </div>
+                
+                <div class="glass-panel bg-cyber-panel p-3 w-48 h-24 overflow-hidden font-mono text-[10px] text-cyan-500 opacity-60 hidden md:block">
+                    <div id="hex-stream" class="flex flex-col"></div>
+                </div>
+            </div>
+
+            <div class="flex flex-col md:flex-row justify-between items-end gap-6">
+                <div class="flex flex-col gap-4 w-full md:w-96">
+                    <div class="glass-panel bg-cyber-panel p-5 border-t-2 border-cyan-500 transition-colors duration-300" id="anomaly-panel">
+                        <div class="flex justify-between items-end border-b border-gray-700 pb-2 mb-3">
+                            <span class="text-xs tracking-widest text-cyan-400">HAZARD TELEMETRY</span>
+                            <span id="scan-status" class="text-[10px] bg-gray-800 px-2 py-1 rounded text-gray-400">SCANNING...</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-y-4 gap-x-2">
+                            <div><p class="text-[9px] text-gray-500">DEFECT ID</p><p class="font-mono text-sm" id="anom-id">AWAITING</p></div>
+                            <div><p class="text-[9px] text-gray-500">SEVERITY</p><p class="font-mono text-sm" id="anom-sev">---</p></div>
+                            <div><p class="text-[9px] text-gray-500">MAX DEPTH (cm)</p><p class="font-mono text-xl text-white" id="anom-depth">0.0</p></div>
+                            <div><p class="text-[9px] text-gray-500">VOLUMETRIC MASS</p><p class="font-mono text-sm" id="anom-dim">---</p></div>
+                        </div>
+                    </div>
+
+                    <div class="glass-panel bg-cyber-panel p-5 flex justify-between items-center">
+                        <div>
+                            <p class="text-[10px] text-gray-400">DISTANCE LOGGED</p>
+                            <p class="font-mono text-2xl text-white" id="distanceCounter">0.00 <span class="text-sm text-cyan-500">KM</span></p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-[10px] text-gray-400">ANOMALIES FOUND</p>
+                            <p class="font-mono text-3xl font-bold text-red-500 neon-text" id="potholeCount">0</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="pointer-events-auto w-full md:w-auto flex flex-col md:flex-row gap-4">
+                    <button id="btn-pause" onclick="togglePause()" class="px-6 py-4 bg-cyan-950/60 border border-cyan-500 text-cyan-400 font-mono font-bold tracking-widest hover:bg-cyan-900 transition-all duration-300 shadow-[0_0_10px_rgba(14,165,233,0.3)] cursor-pointer">
+                        || PAUSE
+                    </button>
+                    <button onclick="triggerMapGlitch()" class="px-8 py-4 bg-cyan-950/80 border border-cyan-500 text-cyan-400 font-mono font-bold tracking-widest overflow-hidden hover:bg-cyan-500 hover:text-black transition-all duration-300 cursor-pointer shadow-[0_0_15px_rgba(14,165,233,0.3)] hover:shadow-[0_0_30px_rgba(14,165,233,0.8)]">
+                        INITIALIZE MAP UPLINK >
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="map-view" class="relative w-screen h-screen hidden opacity-0 transition-opacity duration-500">
+        <div id="map"></div>
+        <div class="absolute top-6 left-6 w-[calc(100%-3rem)] md:w-96 z-[1000] pointer-events-none">
+            <div class="glass-panel bg-cyber-panel p-6 border-l-4 border-l-green-500 pointer-events-auto">
+                <h2 class="text-2xl font-bold text-white mb-1">MUNICIPAL COMMAND</h2>
+                <p class="text-xs text-green-400 font-mono tracking-widest mb-6">DATA SYNC COMPLETED</p>
+
+                <div class="space-y-4 mb-6">
+                    <div class="bg-black/50 p-3 rounded border border-gray-800">
+                        <div class="flex justify-between text-xs text-gray-400 font-mono mb-1"><span>ROUTE</span><span id="map-date">---</span></div>
+                        <div class="font-bold text-sm text-white">KORAMANGALA 80FT ARTERIAL</div>
+                    </div>
+                    <div class="bg-black/50 p-3 rounded border border-gray-800 flex justify-between items-center">
+                        <span class="text-xs text-gray-400 font-mono">TOTAL ANOMALIES</span>
+                        <span class="text-xl font-bold text-red-500 neon-text" id="final-hazard-count">0</span>
+                    </div>
+                </div>
+
+                <button onclick="transmitData(this)" class="w-full bg-transparent border-2 border-green-500 text-green-500 hover:bg-green-500 hover:text-black font-mono font-bold py-3 uppercase tracking-widest transition-all cursor-pointer">
+                    TRANSMIT TO BBMP
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. TOP-LEVEL WEBGL THREE.JS ENGINE (SOLID WIREFRAME)
+        // ==========================================
+        const container = document.getElementById('webgl-container');
+        let scene, camera, renderer, gridMesh, geometry;
+        
+        const GRID_WIDTH = 250;
+        const GRID_DEPTH = 350;
+        const SPEED = 0.8;
+        
+        let anomalies = [];
+        let globalZOffset = 0; 
+        
+        // State Control
+        let appState = 'SIMULATION'; 
+        let isScanning = true;       
+        let clock = new THREE.Clock();
+
+        function initWebGL() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x020617, 0.008);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 15, 40);
+            camera.lookAt(0, -5, -50);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            // Generate Continuous Wireframe Geometry
+            geometry = new THREE.PlaneGeometry(GRID_WIDTH, GRID_DEPTH, 120, 160);
+            geometry.rotateX(-Math.PI / 2);
+            geometry.translate(0, 0, -GRID_DEPTH / 2 + 50); 
+
+            // Tactical Neon Solid Wireframe
+            const material = new THREE.MeshBasicMaterial({
+                color: 0x0ea5e9, // Pure neon cyan
+                wireframe: true,
+                transparent: true,
+                opacity: 0.85
+            });
+
+            gridMesh = new THREE.Mesh(geometry, material);
+            scene.add(gridMesh);
+
+            window.addEventListener('resize', onWindowResize, false);
+            animateWebGL();
+        }
+
+        function createAnomaly(offsetX, isCritical) {
+            const visualDepth = isCritical ? (Math.random() * 4 + 6) : (Math.random() * 3 + 3);
+            const radius = isCritical ? (Math.random() * 10 + 12) : (Math.random() * 6 + 6);
+            
+            // STRICT TELEMETRY DEPTH CAP (Max 9.0 cm)
+            const telemetryDepth = isCritical ? (Math.random() * 2 + 7.0).toFixed(1) : (Math.random() * 3 + 3.0).toFixed(1);
+            
+            const startZ = -GRID_DEPTH;
+            
+            // Wireframe Outline for Target Lock HUD
+            const outlineGeometry = new THREE.CylinderGeometry(radius, radius, visualDepth, 16, 1, true);
+            const outlineEdges = new THREE.EdgesGeometry(outlineGeometry);
+            
+            const outlineColor = isCritical ? 0xef4444 : 0xeab308;
+            const outlineMaterial = new THREE.LineBasicMaterial({ color: outlineColor, transparent: true, opacity: 0 });
+            
+            const outlineMesh = new THREE.LineSegments(outlineEdges, outlineMaterial);
+            outlineMesh.position.set(offsetX, -visualDepth / 2, startZ);
+            scene.add(outlineMesh);
+
+            anomalies.push({
+                x: offsetX, z: startZ, depth: visualDepth, radius: radius,
+                isCritical: isCritical, scanned: false,
+                displayDepth: telemetryDepth,
+                id: `DFCT-${Math.floor(Math.random() * 8999 + 1000)}`,
+                mesh: outlineMesh 
+            });
+        }
+
+        function animateWebGL() {
+            requestAnimationFrame(animateWebGL);
+            if (appState !== 'SIMULATION') return;
+
+            if (!isScanning) {
+                renderer.render(scene, camera);
+                return;
+            }
+
+            const elapsedTime = clock.getElapsedTime();
+            globalZOffset += SPEED; 
+
+            // Camera Sway
+            camera.position.x = Math.sin(elapsedTime * 0.5) * 2;
+            camera.position.y = 15 + Math.cos(elapsedTime * 1.2) * 0.5;
+
+            // Move anomalies and their targeting HUD meshes
+            for (let i = anomalies.length - 1; i >= 0; i--) {
+                let a = anomalies[i];
+                a.z += SPEED;
+                
+                a.mesh.position.z = a.z;
+                
+                // Track mesh relative to procedural ground height
+                const yBase = (Math.sin(a.x * 0.1) * 0.5) + (Math.cos((a.z - globalZOffset) * 0.1) * 0.5);
+                a.mesh.position.y = yBase - (a.depth / 2); 
+
+                if (a.z > 0 && a.z < 30 && !a.scanned) {
+                    a.scanned = true;
+                    a.mesh.material.opacity = 0.8; 
+                    updateUI(a);
+                }
+                
+                if (a.z > 50) {
+                    scene.remove(a.mesh);
+                    a.mesh.geometry.dispose();
+                    a.mesh.material.dispose();
+                    anomalies.splice(i, 1);
+                }
+            }
+
+            // Update Entire Wireframe Topology
+            const positionAttribute = geometry.attributes.position;
+            const positions = positionAttribute.array;
+
+            for (let i = 0; i < positionAttribute.count; i++) {
+                const i3 = i * 3;
+                const x = positions[i3];
+                const z = positions[i3 + 2]; 
+                
+                // Base procedural road noise scrolling continuously
+                const yBase = (Math.sin(x * 0.1) * 0.5) + (Math.cos((z - globalZOffset) * 0.1) * 0.5);
+                
+                let dropY = 0;
+
+                // Deform wireframe around incoming anomalies
+                for (let a of anomalies) {
+                    const dx = x - a.x;
+                    const dz = z - a.z;
+                    const dist = Math.sqrt(dx*dx + dz*dz);
+                    
+                    if (dist < a.radius) {
+                        const falloff = Math.pow(1 - (dist / a.radius), 2);
+                        dropY -= a.depth * falloff;
+                    }
+                }
+
+                positions[i3 + 1] = yBase + dropY;
+            }
+
+            positionAttribute.needsUpdate = true;
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ==========================================
+        // 2. AUDIO, UI & PAUSE LOGIC
+        // ==========================================
+        let audioCtx, audioEnabled = false;
+
+        function initAudio() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            audioEnabled = true;
+            document.getElementById('audio-alert').style.opacity = '0';
+        }
+
+        function playBeep(frequency, type, duration, vol=0.1) {
+            if(!audioEnabled) return;
+            try {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+                gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch(e) {}
+        }
+
+        document.addEventListener('click', () => {
+            if(!audioEnabled && appState === 'SIMULATION') {
+                initAudio();
+                playBeep(800, 'sine', 0.6, 0.1);
+            }
+        }, { once: true });
+
+        function togglePause() {
+            isScanning = !isScanning;
+            const btn = document.getElementById('btn-pause');
+            const indicator = document.getElementById('system-status-light');
+            const statusText = document.getElementById('system-status-text');
+
+            if(isScanning) {
+                btn.innerText = "|| PAUSE";
+                btn.classList.replace('text-yellow-400', 'text-cyan-400');
+                btn.classList.replace('border-yellow-500', 'border-cyan-500');
+                
+                indicator.classList.replace('bg-yellow-500', 'bg-red-500');
+                indicator.classList.replace('shadow-[0_0_10px_#eab308]', 'shadow-[0_0_10px_#ef4444]');
+                statusText.innerText = "TACTICAL WIREFRAME ENGINE // TARGETING ACTIVE";
+                statusText.classList.replace('text-yellow-300', 'text-cyan-300');
+                
+                playBeep(600, 'sine', 0.2, 0.1);
+            } else {
+                btn.innerText = "▶ RESUME";
+                btn.classList.replace('text-cyan-400', 'text-yellow-400');
+                btn.classList.replace('border-cyan-500', 'border-yellow-500');
+                
+                indicator.classList.replace('bg-red-500', 'bg-yellow-500');
+                indicator.classList.replace('shadow-[0_0_10px_#ef4444]', 'shadow-[0_0_10px_#eab308]');
+                statusText.innerText = "TACTICAL WIREFRAME ENGINE // SYSTEM PAUSED";
+                statusText.classList.replace('text-cyan-300', 'text-yellow-300');
+                
+                playBeep(300, 'square', 0.2, 0.1);
+            }
+        }
+
+        let distance = 0.0;
+        let totalHazards = 0;
+        let activeTimeouts = [];
+
+        window.onload = () => {
+            const d = new Date();
+            document.getElementById('map-date').innerText = d.getDate() + "-" + d.toLocaleString('default', { month: 'short' }).toUpperCase() + "-" + d.getFullYear();
+            
+            initWebGL();
+            startHexStream();
+
+            setInterval(() => {
+                if(!isScanning || appState !== 'SIMULATION') return;
+                distance += 0.01;
+                document.getElementById('distanceCounter').innerText = distance.toFixed(2);
+            }, 180);
+
+            scheduleNextHazard();
+        };
+
+        function startHexStream() {
+            const stream = document.getElementById('hex-stream');
+            setInterval(() => {
+                if(!isScanning || appState !== 'SIMULATION') return;
+                const hex = Array.from({length: 4}, () => Math.floor(Math.random()*16).toString(16).toUpperCase()).join('');
+                const el = document.createElement('div');
+                el.innerText = `0x${hex}  ${Math.random().toFixed(4)}`;
+                stream.prepend(el);
+                if(stream.children.length > 8) stream.lastChild.remove();
+            }, 80);
+        }
+
+        function scheduleNextHazard() {
+            if(appState !== 'SIMULATION') return;
+            const delay = Math.random() * 3000 + 2000; 
+            
+            activeTimeouts.push(setTimeout(() => {
+                if(isScanning) {
+                    const offsetX = (Math.random() * 60) - 30; 
+                    const isCritical = Math.random() > 0.6;
+                    createAnomaly(offsetX, isCritical);
+                }
+                scheduleNextHazard(); 
+            }, delay));
+        }
+
+        function updateUI(anomaly) {
+            totalHazards++;
+            document.getElementById('potholeCount').innerText = totalHazards;
+            
+            const sevLevel = anomaly.isCritical ? "CRITICAL" : "MODERATE";
+            const colorClass = anomaly.isCritical ? "text-red-500" : "text-yellow-400";
+            const panelColor = anomaly.isCritical ? "#ef4444" : "#eab308";
+            
+            const displayDim = `${Math.floor(anomaly.radius*3.5)}x${Math.floor(anomaly.radius*4.2)}`;
+
+            playBeep(anomaly.isCritical ? 300 : 700, 'sawtooth', 0.1, 0.1);
+            setTimeout(() => playBeep(anomaly.isCritical ? 300 : 700, 'sawtooth', 0.4, 0.1), 150);
+
+            const reticle = document.getElementById('center-reticle');
+            reticle.style.borderColor = panelColor;
+            reticle.style.transform = 'translate(-50%, -50%) scale(1.2)';
+            setTimeout(() => { 
+                reticle.style.borderColor = 'rgba(14, 165, 233, 0.2)'; 
+                reticle.style.transform = 'translate(-50%, -50%) scale(1)';
+            }, 300);
+
+            document.getElementById('anom-id').innerText = anomaly.id;
+            document.getElementById('anom-depth').innerText = anomaly.displayDepth;
+            document.getElementById('anom-dim').innerText = displayDim;
+            
+            const sevEl = document.getElementById('anom-sev');
+            sevEl.innerText = sevLevel;
+            sevEl.className = `font-mono text-sm font-bold ${colorClass} neon-text`;
+
+            const panel = document.getElementById('anomaly-panel');
+            panel.classList.replace('bg-cyber-panel', 'bg-cyber-panelActive');
+            panel.style.borderColor = panelColor;
+            
+            document.getElementById('scan-status').innerText = "LOCK ACQUIRED";
+            document.getElementById('scan-status').classList.replace('bg-gray-800', anomaly.isCritical ? 'bg-red-900' : 'bg-yellow-900');
+            document.getElementById('scan-status').classList.replace('text-gray-400', 'text-white');
+
+            activeTimeouts.push(setTimeout(() => {
+                panel.classList.replace('bg-cyber-panelActive', 'bg-cyber-panel');
+                panel.style.borderColor = '#0ea5e9';
+                document.getElementById('scan-status').innerText = "SCANNING...";
+                document.getElementById('scan-status').className = "text-[10px] bg-gray-800 px-2 py-1 rounded text-gray-400";
+            }, 800));
+        }
+
+        // ==========================================
+        // 3. MAP TRANSITION
+        // ==========================================
+        let mapInitialized = false;
+
+        function triggerMapGlitch() {
+            appState = 'MAP';
+            isScanning = false; 
+            playBeep(100, 'square', 0.8, 0.2);
+            activeTimeouts.forEach(clearTimeout);
+
+            document.getElementById('final-hazard-count').innerText = totalHazards;
+            document.getElementById('center-reticle').style.display = 'none';
+
+            document.body.classList.add('glitch-anim');
+            setTimeout(() => {
+                document.body.classList.remove('glitch-anim');
+                document.getElementById('simulation-view').style.display = 'none';
+                document.getElementById('webgl-container').style.display = 'none';
+                
+                const mapScreen = document.getElementById('map-view');
+                mapScreen.style.display = 'block';
+                setTimeout(() => mapScreen.classList.remove('opacity-0'), 50);
+                
+                if(!mapInitialized) {
+                    initMap();
+                    mapInitialized = true;
+                }
+            }, 400);
+        }
+
+        function initMap() {
+            const map = L.map('map', {zoomControl: false}).setView([12.9345, 77.6245], 16);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', { maxZoom: 19 }).addTo(map);
+
+            setTimeout(() => map.invalidateSize(), 200);
+
+            const routeCoords = [[12.9320, 77.6235], [12.9335, 77.6240], [12.9350, 77.6248], [12.9370, 77.6255]];
+            L.polyline(routeCoords, { color: '#0ea5e9', weight: 4, opacity: 0.8, dashArray: '5, 10' }).addTo(map);
+
+            const scanData = [
+                { lat: 12.9358, lng: 77.6250, type: "Severe Cavity", depth: "8.2", color: "#ef4444" },
+                { lat: 12.9345, lng: 77.6245, type: "Trench", depth: "9.0", color: "#ef4444" },
+                { lat: 12.9330, lng: 77.6238, type: "Surface Crack", depth: "4.4", color: "#eab308" },
+                { lat: 12.9365, lng: 77.6253, type: "Uneven Tarmac", depth: "5.1", color: "#eab308" }
+            ];
+
+            scanData.forEach((hazard, i) => {
+                setTimeout(() => {
+                    playBeep(800 + (i*100), 'sine', 0.1, 0.05);
+                    const icon = L.divIcon({
+                        className: 'custom-div-icon',
+                        html: `<div class='w-4 h-4 rounded-full border border-white relative'>
+                                 <div class="absolute inset-0 rounded-full animate-ping opacity-75" style="background:${hazard.color}"></div>
+                                 <div class="w-full h-full rounded-full" style="background:${hazard.color}"></div>
+                               </div>`,
+                        iconSize: [16, 16], iconAnchor: [8, 8]
+                    });
+
+                    L.marker([hazard.lat, hazard.lng], {icon}).addTo(map)
+                     .bindPopup(`<div class="font-mono text-sm bg-black text-white p-1 border border-[${hazard.color}]">
+                                    <span style="color:${hazard.color}">${hazard.type}</span><br/>D: ${hazard.depth}cm
+                                 </div>`);
+                }, 800 + (i * 400)); 
+            });
+        }
+
+        function transmitData(btn) {
+            playBeep(1200, 'sine', 0.2, 0.1);
+            btn.innerText = "UPLOADING...";
+            btn.classList.add('animate-pulse');
+            setTimeout(() => {
+                playBeep(2000, 'square', 0.3, 0.1);
+                btn.classList.remove('animate-pulse', 'hover:bg-green-500', 'text-green-500');
+                btn.classList.add('bg-green-500', 'text-black', 'cursor-not-allowed');
+                btn.innerText = "PAYLOAD TRANSMITTED";
+            }, 1500);
+        }
+    </script>
+</body>
+</html>

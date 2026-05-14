@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mr.ROADIEE | Live Command Center</title>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        /* === GLASS DESIGN SYSTEM === */
+        :root {
+            --glass-bg: rgba(10, 15, 30, 0.65);
+            --glass-border: rgba(0, 195, 255, 0.2);
+            --glass-highlight: rgba(255, 255, 255, 0.1);
+            --primary-blue: #00e5ff;
+            --primary-hover: #00b3cc;
+            --danger-red: #ff3b5c;
+            --warning-yellow: #ffaa00;
+            --success-green: #00ff88;
+            --purple-accent: #b052ff;
+            --text-main: #ffffff;
+            --text-muted: #8b9bb4;
+        }
+
+        body { 
+            margin: 0; 
+            font-family: 'Inter', sans-serif; 
+            background-color: #050810;
+            color: var(--text-main); 
+            height: 100vh; 
+            width: 100vw;
+            overflow: hidden; 
+        }
+
+        /* === FULLSCREEN MAP === */
+        #main-map { 
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100vw; height: 100vh; 
+            z-index: 1; 
+            background: #050810;
+        }
+
+        /* === REUSABLE GLASS PANEL === */
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.8);
+            border-radius: 16px;
+        }
+
+        /* === LOGIN SCREEN === */
+        #login-screen {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: radial-gradient(circle at center, rgba(10,15,30,0.8) 0%, #050810 100%);
+            display: flex; justify-content: center; align-items: center; z-index: 2000; transition: opacity 0.5s ease;
+        }
+        .login-box { padding: 40px; width: 350px; text-align: center; position: relative; overflow: hidden; }
+        .login-box::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--primary-blue), transparent); }
+        .login-box h2 { margin: 0 0 5px 0; color: white; letter-spacing: 1px; text-shadow: 0 0 10px rgba(0,229,255,0.5);}
+        .login-box p { color: var(--text-muted); font-size: 14px; margin-bottom: 25px; }
+        
+        .input-group label { display: block; font-size: 11px; font-weight: 700; color: var(--primary-blue); margin-bottom: 5px; text-transform: uppercase; text-align: left;}
+        .input-wrapper { display: flex; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; overflow: hidden; transition: all 0.3s ease;}
+        .input-wrapper:focus-within { border-color: var(--primary-blue); background: rgba(0,0,0,0.6); box-shadow: 0 0 15px rgba(0, 229, 255, 0.4), inset 0 0 8px rgba(0, 229, 255, 0.2); }
+        .input-wrapper input { width: 100%; padding: 12px; border: none; outline: none; background: transparent; color: white; font-family: 'Inter'; }
+        .input-wrapper button { background: none; border: none; padding: 0 15px; cursor: pointer; color: var(--primary-blue); font-weight: 600; font-size: 12px; }
+
+        .btn-primary { background: rgba(0, 229, 255, 0.1); color: var(--primary-blue); border: 1px solid var(--primary-blue); padding: 12px; width: 100%; border-radius: 8px; font-weight: 700; cursor: pointer; transition: all 0.3s; margin-top: 15px; letter-spacing: 1px;}
+        .btn-primary:hover { background: var(--primary-blue); color: #000; box-shadow: 0 0 20px rgba(0,229,255,0.6); transform: translateY(-2px); }
+
+        /* === DASHBOARD LAYOUT (OVERLAY) === */
+        #dashboard-screen {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            z-index: 10; display: none; padding: 20px; box-sizing: border-box; gap: 20px;
+            pointer-events: none; /* Let clicks pass through to map */
+        }
+
+        /* === SIDEBAR === */
+        .sidebar { width: 280px; height: 100%; display: flex; flex-direction: column; pointer-events: auto; }
+        .sidebar-header { padding: 25px; border-bottom: 1px solid rgba(255,255,255,0.05); text-align: center;}
+        .sidebar-header h3 { margin: 0; font-size: 22px; letter-spacing: 2px; color: white; text-shadow: 0 0 10px rgba(255,255,255,0.3);}
+        
+        .nav-items { padding: 15px 0; flex: 1; display: flex; flex-direction: column; gap: 5px; overflow-y: auto;}
+        .nav-item { padding: 16px 25px; color: var(--text-muted); cursor: pointer; font-size: 14px; font-weight: 600; transition: 0.3s; border-left: 4px solid transparent; display: flex; align-items: center; gap: 12px;}
+        .nav-item:hover { background: rgba(255,255,255,0.05); color: white; border-left-color: rgba(255,255,255,0.3); transform: translateX(5px);}
+        .nav-item.active { background: rgba(0, 229, 255, 0.1); color: var(--primary-blue); border-left-color: var(--primary-blue); text-shadow: 0 0 10px rgba(0,229,255,0.4); box-shadow: inset 0 0 20px rgba(0,229,255,0.05);}
+        .nav-logout { color: var(--danger-red); border-top: 1px solid rgba(255,255,255,0.05); margin-top: auto;}
+        .nav-logout:hover { background: rgba(255, 59, 92, 0.1); border-left-color: var(--danger-red); color: #ff7b93;}
+
+        /* === MAIN CONTENT AREA === */
+        .main-content { flex: 1; display: flex; flex-direction: column; height: 100%; pointer-events: none;}
+        
+        .topbar { height: 75px; display: flex; align-items: center; justify-content: space-between; padding: 0 25px; margin-bottom: 20px; pointer-events: auto;}
+        .topbar-title { color: var(--primary-blue); font-size: 14px; font-weight: 700; letter-spacing: 2px; text-shadow: 0 0 10px rgba(0,229,255,0.3);}
+        
+        /* Camera Tracking Controls */
+        .tracking-controls { display: flex; gap: 10px; background: rgba(0,0,0,0.5); padding: 6px; border-radius: 30px; border: 1px solid rgba(255,255,255,0.1); }
+        .cam-btn { background: transparent; border: 1px solid transparent; color: var(--text-muted); font-size: 12px; font-weight: 700; cursor: pointer; padding: 8px 16px; border-radius: 20px; transition: 0.3s; }
+        .cam-btn:hover { color: white; }
+        .cam-btn.active.my-loc { background: rgba(255,255,255,0.1); color: white; border-color: rgba(255,255,255,0.3); }
+        .cam-btn.active.car1 { background: rgba(0, 229, 255, 0.15); color: var(--primary-blue); border-color: var(--primary-blue); box-shadow: 0 0 15px rgba(0,229,255,0.4); }
+        .cam-btn.active.car2 { background: rgba(176, 82, 255, 0.15); color: var(--purple-accent); border-color: var(--purple-accent); box-shadow: 0 0 15px rgba(176,82,255,0.4); }
+
+        .user-profile { display: flex; align-items: center; gap: 12px; font-size: 12px; font-weight: 600; }
+        .avatar { width: 38px; height: 38px; background: rgba(0,0,0,0.5); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; border: 1px solid var(--primary-blue); color: var(--primary-blue); box-shadow: 0 0 10px rgba(0,229,255,0.3);}
+
+        /* === TABS & CARDS === */
+        .tab-view { display: none; flex: 1; flex-direction: column; overflow-y: auto; pointer-events: none;}
+        .tab-view.active { display: flex; animation: slideInRight 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
+        @keyframes slideInRight { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: translateX(0); } }
+
+        /* Floating Widgets Container */
+        .widgets-container { display: flex; gap: 20px; justify-content: flex-end; align-items: flex-start; height: 100%; pointer-events: none; flex-wrap: wrap;}
+        
+        .floating-card {
+            background: rgba(10, 15, 30, 0.85);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 16px;
+            padding: 24px;
+            width: 380px;
+            pointer-events: auto; /* Make card clickable over map */
+            box-shadow: 0 15px 50px rgba(0,0,0,0.8);
+            transition: 0.3s;
+        }
+
+        .data-grid { display: grid; grid-template-columns: 1fr; gap: 12px; margin: 20px 0; padding: 15px 0; border-top: 1px solid rgba(255,255,255,0.1); border-bottom: 1px solid rgba(255,255,255,0.1);}
+        .data-row { display: flex; justify-content: space-between; align-items: center; }
+        .data-row span { font-size: 11px; color: var(--text-muted); font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;}
+        .data-row strong { font-size: 14px; color: white; font-family: monospace; }
+
+        .tag-critical { background: rgba(255,255,255,0.1); color: var(--text-muted); padding: 6px 12px; border-radius: 6px; font-size: 10px; font-weight: 800; border: 1px solid transparent; margin-bottom: 15px; display: inline-flex; align-items: center; gap: 8px; letter-spacing: 1px; transition: 0.3s;}
+        
+        .btn-deploy { background: rgba(255,255,255,0.1); color: gray; border: 1px solid rgba(255,255,255,0.2); padding: 14px; border-radius: 8px; font-weight: 700; cursor: default; width: 100%; font-size: 13px; letter-spacing: 1px; transition: 0.3s;}
+        .btn-deploy.ready { background: rgba(255, 59, 92, 0.1); color: var(--danger-red); border-color: var(--danger-red); cursor: pointer; box-shadow: 0 0 15px rgba(255,59,92,0.2);}
+        .btn-deploy.ready:hover { background: var(--danger-red); color: white; box-shadow: 0 0 25px rgba(255,59,92,0.5);}
+        .btn-deploy.deployed { background: rgba(0, 255, 136, 0.1); color: var(--success-green); border-color: var(--success-green); cursor: default; box-shadow: none; }
+
+        /* Tables for Budget Tab */
+        .analytics-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px;}
+        .analytics-table th { padding: 10px 5px; color: var(--text-muted); text-align: left; font-weight: 600; border-bottom: 1px solid rgba(255,255,255,0.1);}
+        .analytics-table td { padding: 12px 5px; border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;}
+        .analytics-table tr:hover td { background: rgba(255,255,255,0.02); }
+
+        /* === MAP CUSTOM ICONS CSS === */
+        .car-container { width: 28px; height: 56px; display: flex; justify-content: center; align-items: center; will-change: transform; filter: drop-shadow(0px 5px 15px rgba(0, 0, 0, 0.9)); transform-origin: center center; }
+        .pulse-user { width: 16px; height: 16px; background: #fff; border-radius: 50%; box-shadow: 0 0 15px #fff, 0 0 30px #fff; }
+        .interactive-dot { cursor: pointer; transition: 0.2s; }
+        .interactive-dot:hover { stroke-width: 4px; filter: drop-shadow(0 0 8px currentColor); }
+
+    </style>
+</head>
+<body>
+
+    <div id="main-map"></div>
+
+    <div class="bg-container">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+        <div class="orb orb-3"></div>
+        <div class="bg-grid"></div>
+    </div>
+
+    <div id="login-screen">
+        <div class="login-box glass-panel">
+            <h2>Mr.ROADIEE</h2>
+            <p>Secure Command Center v4.0</p>
+            <div class="input-group">
+                <label>Admin ID</label>
+                <div class="input-wrapper">
+                    <input type="text" id="userid" value="SYS-ADMIN-01">
+                </div>
+            </div>
+            <div class="input-group" style="margin-top: 15px;">
+                <label>Access Key</label>
+                <div class="input-wrapper">
+                    <input type="password" id="password" value="alpha_bravo_123">
+                    <button type="button" onclick="togglePassword()">SHOW</button>
+                </div>
+            </div>
+            <button class="btn-primary" onclick="processLogin()">INITIALIZE UPLINK</button>
+        </div>
+    </div>
+
+    <div id="dashboard-screen">
+        
+        <div class="sidebar glass-panel">
+            <div class="sidebar-header">
+                <h3>COMMAND</h3>
+                <span style="font-size: 10px; color: var(--primary-blue); font-weight: 700; letter-spacing: 1px;">LIVE INFRASTRUCTURE GRID</span>
+            </div>
+            <div class="nav-items">
+                <div class="nav-item active" onclick="switchTab('reports', this)">⛯ Live Damage Telemetry</div>
+                <div class="nav-item" onclick="switchTab('workers', this)">⚙ Active Work Crews</div>
+                <div class="nav-item" onclick="switchTab('budget', this)">📊 Resource Analytics</div>
+                <div style="flex: 1;"></div>
+                <div class="nav-item nav-logout" onclick="processLogout()">⏏ Terminate Session</div>
+            </div>
+        </div>
+
+        <div class="main-content">
+            <div class="topbar glass-panel">
+                <div class="topbar-title" id="breadcrumb">TELEMETRY / SRAV UNITS</div>
+                
+                <div class="tracking-controls">
+                    <button class="cam-btn my-loc active" id="btnTrackLoc">My Location</button>
+                    <button class="cam-btn car1" id="btnTrackCar1">Unit Alpha</button>
+                    <button class="cam-btn car2" id="btnTrackCar2">Unit Bravo</button>
+                </div>
+
+                <div class="user-profile">
+                    <span style="color: white; letter-spacing: 0.5px;">ADMIN NODE</span>
+                    <div class="avatar">AD</div>
+                </div>
+            </div>
+
+            <div id="tab-reports" class="tab-view active">
+                <div class="widgets-container">
+                    <div id="defect-card" class="floating-card" style="border-top: 4px solid var(--text-muted);">
+                        <div class="tag-critical" id="status-tag">AWAITING TARGET</div>
+                        <h3 style="margin: 0; font-size: 22px; color: white;" id="detLevel">Scan Area For Anomalies</h3>
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: monospace;" id="detTime">Select a flashing node on the map.</span>
+                        
+                        <div class="data-grid">
+                            <div class="data-row"><span>COORDINATES</span><strong id="detCoords">--.----, --.----</strong></div>
+                            <div class="data-row"><span>EST. DEPTH</span><strong id="detDepth" style="color: white;">-- cm</strong></div>
+                            <div class="data-row"><span>EST. WIDTH</span><strong id="detWidth" style="color: white;">-- cm</strong></div>
+                        </div>
+                        <button class="btn-deploy" id="btn-deploy" onclick="deployCrew()" disabled>AWAITING SELECTION</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tab-workers" class="tab-view">
+                <div class="widgets-container" style="justify-content: flex-start; flex-direction: column;">
+                    
+                    <div class="floating-card" style="width: 450px;" id="worker-alpha-card">
+                        <h3 style="margin:0 0 5px 0; color: white; font-size: 20px;">Asphalt Team Alpha</h3>
+                        <p id="worker-alpha-status" style="color: var(--success-green); font-size: 11px; font-weight:800; letter-spacing: 1px; margin:0;">🟢 STANDBY - DEPOT</p>
+                        
+                        <div id="worker-alpha-details" style="display: none; margin-top: 20px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 15px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+                                <span style="font-size: 11px; color: var(--text-muted); font-weight: 700;">TARGET:</span>
+                                <span id="worker-target" style="color: var(--primary-blue); font-family: monospace; font-size: 13px;">--</span>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 20px;">
+                                <span style="font-size: 11px; color: var(--text-muted); font-weight: 700;">DIRECTIVE:</span>
+                                <span id="worker-task" style="color: white; font-size: 13px; font-weight: 600;">--</span>
+                            </div>
+                            
+                            <div style="background: rgba(0,0,0,0.5); border-radius: 6px; height: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1);">
+                                <div id="worker-progress" style="width: 0%; height: 100%; background: linear-gradient(90deg, #ffaa00, #ffea00); transition: width 2s cubic-bezier(0.1, 0.7, 1.0, 0.1); box-shadow: 0 0 15px var(--warning-yellow);"></div>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; margin-top: 8px;">
+                                <span style="font-size: 10px; color: var(--text-muted);">DISPATCHED VIA ADMIN</span>
+                                <span style="font-size: 11px; color: var(--warning-yellow); font-weight: 700; letter-spacing: 1px;" id="worker-eta">CALCULATING ETA...</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="floating-card" style="width: 450px;">
+                        <h3 style="margin:0 0 5px 0; color: white; font-size: 20px;">Heavy Repair Unit Bravo</h3>
+                        <p style="color: var(--success-green); font-size: 11px; font-weight:800; letter-spacing: 1px; margin:0;">🟢 STANDBY - DEPOT</p>
+                    </div>
+
+                </div>
+            </div>
+            
+            <div id="tab-budget" class="tab-view">
+                <div class="view-header" style="margin-bottom: 20px; pointer-events: auto;">
+                    <h1 style="margin:0; font-size: 28px; color: white; font-weight: 700;">Resource Analytics</h1>
+                    <p style="margin: 5px 0 0 0; color: var(--text-muted);">Live financial telemetry and material stock levels.</p>
+                </div>
+                
+                <div class="widgets-container" style="justify-content: flex-start;">
+                    
+                    <div class="floating-card">
+                        <h3 style="margin:0 0 15px 0; color: white; font-size: 18px;">Fiscal Overview (FY26)</h3>
+                        <div class="data-grid" style="margin: 0; border: none; padding: 0;">
+                            <div class="data-row" style="margin-bottom: 12px;"><span>ALLOCATED BUDGET</span><strong style="color: var(--success-green); font-size: 18px;">₹ 4.5 Cr</strong></div>
+                            <div class="data-row" style="margin-bottom: 12px;"><span>EXPENDITURE (YTD)</span><strong style="color: var(--danger-red); font-size: 18px;">₹ 1.8 Cr</strong></div>
+                            <div class="data-row"><span>PREDICTIVE SAVINGS</span><strong style="color: var(--primary-blue); font-size: 18px;">₹ 65 L</strong></div>
+                        </div>
+                        <div style="margin-top: 25px; background: rgba(0,0,0,0.5); border-radius: 6px; height: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1);">
+                            <div style="width: 40%; height: 100%; background: linear-gradient(90deg, var(--danger-red), #ff7b93); box-shadow: 0 0 10px var(--danger-red);"></div>
+                        </div>
+                        <p style="font-size: 10px; color: var(--text-muted); margin-top: 8px; text-align: right; font-weight: 700; letter-spacing: 1px;">40% OF BUDGET UTILIZED</p>
+                    </div>
+
+                    <div class="floating-card">
+                        <h3 style="margin:0 0 20px 0; color: white; font-size: 18px;">Material Stock Levels</h3>
+                        
+                        <div style="margin-bottom: 18px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;"><span style="font-size: 11px; color: var(--text-muted); font-weight: 700;">HMA (HOT MIX ASPHALT)</span><span style="color: white; font-size: 12px; font-family: monospace;">82%</span></div>
+                            <div style="background: rgba(0,0,0,0.5); border-radius: 4px; height: 6px; overflow: hidden;"><div style="width: 82%; height: 100%; background: var(--primary-blue); box-shadow: 0 0 8px var(--primary-blue);"></div></div>
+                        </div>
+                        
+                        <div style="margin-bottom: 18px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;"><span style="font-size: 11px; color: var(--text-muted); font-weight: 700;">RAPID-SET CONCRETE</span><span style="color: white; font-size: 12px; font-family: monospace;">45%</span></div>
+                            <div style="background: rgba(0,0,0,0.5); border-radius: 4px; height: 6px; overflow: hidden;"><div style="width: 45%; height: 100%; background: var(--warning-yellow); box-shadow: 0 0 8px var(--warning-yellow);"></div></div>
+                        </div>
+                        
+                        <div>
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;"><span style="font-size: 11px; color: var(--danger-red); font-weight: 700;">IOT SENSOR NODES</span><span style="color: var(--danger-red); font-size: 12px; font-family: monospace; font-weight: bold;">18% (CRITICAL)</span></div>
+                            <div style="background: rgba(0,0,0,0.5); border-radius: 4px; height: 6px; overflow: hidden;"><div style="width: 18%; height: 100%; background: var(--danger-red); box-shadow: 0 0 8px var(--danger-red);"></div></div>
+                        </div>
+                    </div>
+
+                    <div class="floating-card" style="width: 100%; max-width: 780px;">
+                        <h3 style="margin:0 0 10px 0; color: white; font-size: 18px;">Live Expenditure Log</h3>
+                        <table class="analytics-table">
+                            <tr>
+                                <th>WORK ID</th>
+                                <th>ASSIGNED CREW</th>
+                                <th>TASK DIRECTIVE</th>
+                                <th>BILLED COST</th>
+                                <th>STATUS</th>
+                            </tr>
+                            <tr>
+                                <td style="color: var(--primary-blue); font-family: monospace;">#SRAV-841</td>
+                                <td style="color: white;">Asphalt Alpha</td>
+                                <td style="color: var(--text-muted);">Surface Patch - Indiranagar</td>
+                                <td style="color: white; font-family: monospace;">₹ 12,400</td>
+                                <td style="color: var(--success-green); font-weight: 700; font-size: 11px;">COMPLETED</td>
+                            </tr>
+                            <tr>
+                                <td style="color: var(--primary-blue); font-family: monospace;">#SRAV-840</td>
+                                <td style="color: white;">Unit Bravo</td>
+                                <td style="color: var(--text-muted);">Sensor Replace - ORR</td>
+                                <td style="color: white; font-family: monospace;">₹ 45,000</td>
+                                <td style="color: var(--warning-yellow); font-weight: 700; font-size: 11px;">PROCESSING</td>
+                            </tr>
+                            <tr>
+                                <td style="color: var(--primary-blue); font-family: monospace;">#SRAV-839</td>
+                                <td style="color: white;">Unit Bravo</td>
+                                <td style="color: var(--text-muted);">Structural Scan - Kormangala</td>
+                                <td style="color: white; font-family: monospace;">₹ 8,200</td>
+                                <td style="color: var(--success-green); font-weight: 700; font-size: 11px;">COMPLETED</td>
+                            </tr>
+                        </table>
+                    </div>
+
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // === UI & DASHBOARD LOGIC ===
+        function togglePassword() {
+            const pwd = document.getElementById('password');
+            pwd.type = pwd.type === 'password' ? 'text' : 'password';
+        }
+
+        function processLogin() {
+            document.getElementById('login-screen').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('login-screen').style.display = 'none';
+                document.getElementById('dashboard-screen').style.display = 'flex';
+                initMapSystem();
+            }, 500);
+        }
+
+        function processLogout() { location.reload(); }
+
+        function switchTab(tabId, element) {
+            document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+            element.classList.add('active');
+            document.querySelectorAll('.tab-view').forEach(el => el.classList.remove('active'));
+            document.getElementById(`tab-${tabId}`).classList.add('active');
+            
+            // Clean emojis for topbar title
+            const tabName = element.innerText.replace(/[⛯⚙📊⎈⏏]/g, '').trim().toUpperCase();
+            document.getElementById('breadcrumb').innerText = `TELEMETRY / ${tabName}`;
+        }
+
+        // === DISPATCH LOGIC ===
+        function deployCrew() {
+            const btn = document.getElementById('btn-deploy');
+            if(!btn.classList.contains('ready')) return;
+
+            // 1. Update Card State
+            btn.classList.remove('ready');
+            btn.classList.add('deployed');
+            btn.innerText = "✓ CREW EN ROUTE";
+            btn.disabled = true;
+            
+            const tag = document.getElementById('status-tag');
+            tag.innerHTML = "WORK ORDER SYNCED";
+            tag.style.background = "rgba(0, 255, 136, 0.15)";
+            tag.style.color = "var(--success-green)";
+            tag.style.borderColor = "var(--success-green)";
+
+            // 2. Extract Data
+            const coords = document.getElementById('detCoords').innerText;
+            const issueLevel = document.getElementById('detLevel').innerText;
+
+            // 3. Update 'Active Crews' Tab
+            document.getElementById('worker-alpha-status').innerHTML = "🟠 IN TRANSIT TO TARGET";
+            document.getElementById('worker-alpha-status').style.color = "var(--warning-yellow)";
+            document.getElementById('worker-alpha-details').style.display = "block";
+            document.getElementById('worker-target').innerText = coords;
+            document.getElementById('worker-task').innerText = "Repair: " + issueLevel;
+            
+            // 4. Add to Expenditure Log dynamically
+            const table = document.querySelector('.analytics-table');
+            const newRow = table.insertRow(1);
+            newRow.innerHTML = `
+                <td style="color: var(--primary-blue); font-family: monospace;">#SRAV-842</td>
+                <td style="color: white;">Asphalt Alpha</td>
+                <td style="color: var(--text-muted);">Emergency Repair</td>
+                <td style="color: white; font-family: monospace;">---</td>
+                <td style="color: var(--warning-yellow); font-weight: 700; font-size: 11px;">DISPATCHED</td>
+            `;
+
+            // 5. Animate Progress
+            setTimeout(() => {
+                document.getElementById('worker-progress').style.width = "65%";
+                document.getElementById('worker-eta').innerText = "ETA: 12 MINS";
+            }, 800);
+            
+            // Auto switch to workers tab to show the user it worked
+            setTimeout(() => {
+                switchTab('workers', document.querySelectorAll('.nav-item')[1]);
+            }, 1500);
+        }
+
+        // === ADVANCED MAP & PHYSICS SYSTEM ===
+        let map;
+        let trackedEntity = 'loc'; // 'loc', 'car1', 'car2'
+        const startLoc = [12.9650, 77.5950];
+
+        async function initMapSystem() {
+            if (map) return;
+            
+            // 1. Core Map Init (CartoDB Dark Matter)
+            map = L.map('main-map', { zoomControl: false, attributionControl: false }).setView(startLoc, 15);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19 }).addTo(map);
+
+            // 2. Add Base Pin
+            const userIcon = L.divIcon({ className: 'custom-div-icon', html: "<div class='pulse-user'></div>", iconSize: [16, 16] });
+            L.marker(startLoc, {icon: userIcon, zIndexOffset: 2000}).addTo(map);
+
+            // 3. Camera Tracking Buttons
+            const btnLoc = document.getElementById('btnTrackLoc');
+            const btnCar1 = document.getElementById('btnTrackCar1');
+            const btnCar2 = document.getElementById('btnTrackCar2');
+
+            function resetCamBtns() { [btnLoc, btnCar1, btnCar2].forEach(b => b.classList.remove('active')); }
+            
+            btnLoc.addEventListener('click', () => { resetCamBtns(); btnLoc.classList.add('active'); trackedEntity = 'loc'; map.flyTo(startLoc, 15); });
+            btnCar1.addEventListener('click', () => { resetCamBtns(); btnCar1.classList.add('active'); trackedEntity = 'car1'; });
+            btnCar2.addEventListener('click', () => { resetCamBtns(); btnCar2.classList.add('active'); trackedEntity = 'car2'; });
+
+            // 4. SVG Car Generator
+            function generateCarIcon(primaryColor, secondaryColor, id) {
+                const svg = `
+                    <div class="car-container" id="${id}">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 200" width="100%" height="100%">
+                            <rect x="15" y="15" width="70" height="180" rx="20" fill="rgba(0,0,0,0.8)"/>
+                            <rect x="20" y="10" width="60" height="180" rx="20" fill="${primaryColor}"/>
+                            <rect x="25" y="45" width="50" height="110" rx="15" fill="${secondaryColor}"/>
+                            <path d="M 28 60 L 72 60 L 68 85 L 32 85 Z" fill="#111"/>
+                            <path d="M 28 140 L 72 140 L 68 120 L 32 120 Z" fill="#111"/>
+                            <circle cx="50" cy="100" r="14" fill="#111" stroke="${primaryColor}" stroke-width="2"/>
+                            <circle cx="50" cy="100" r="5" fill="#fff"><animate attributeName="opacity" values="1;0;1" dur="1s" repeatCount="indefinite" /></circle>
+                        </svg>
+                    </div>`;
+                return L.divIcon({ className: 'custom-car-icon', html: svg, iconSize: [28, 56], iconAnchor: [14, 28] });
+            }
+
+            const iconCar1 = generateCarIcon('#00e5ff', '#008ba3', 'carBody1'); // Cyan
+            const iconCar2 = generateCarIcon('#b052ff', '#6d1cb3', 'carBody2'); // Purple
+
+            // 5. Fetch OSRM Routes
+            async function getRoute(start, end) {
+                try {
+                    const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${start[0]},${start[1]};${end[0]},${end[1]}?geometries=geojson`);
+                    const data = await res.json();
+                    return data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]); 
+                } catch (e) { return [[start[1], start[0]], [end[1], end[0]]]; }
+            }
+
+            // Real Bengaluru Coordinates near Cubbon Park / MG Road
+            const p1Start = [77.5856, 12.9796]; const p1End = [77.6040, 12.9720];   
+            const p2Start = [77.5900, 12.9600]; const p2End = [77.6100, 12.9550];
+
+            const [path1, path2] = await Promise.all([getRoute(p1Start, p1End), getRoute(p2Start, p2End)]);
+
+            // Draw Paths
+            L.polyline(path1, { color: '#00e5ff', weight: 4, opacity: 0.2, dashArray: '10, 10' }).addTo(map);
+            L.polyline(path2, { color: '#b052ff', weight: 4, opacity: 0.2, dashArray: '10, 10' }).addTo(map);
+
+            const markerCar1 = L.marker(path1[0], {icon: iconCar1, zIndexOffset: 1000}).addTo(map);
+            const markerCar2 = L.marker(path2[0], {icon: iconCar2, zIndexOffset: 999}).addTo(map);
+
+            // 6. Physics Loop
+            let st1 = { idx: 0, prog: 0, ang: 0, spd: 0.015 };
+            let st2 = { idx: 0, prog: 0, ang: 0, spd: 0.012 };
+
+            function processTick(path, state, marker, domId) {
+                if (state.idx >= path.length - 1) state.idx = 0;
+                const p1 = path[state.idx]; const p2 = path[state.idx + 1];
+
+                state.prog += state.spd;
+                if (state.prog >= 1) { state.prog = 0; state.idx++; if(state.idx >= path.length - 1) state.idx = 0; }
+
+                const lat = p1[0] + (p2[0] - p1[0]) * state.prog;
+                const lng = p1[1] + (p2[1] - p1[1]) * state.prog;
+                const pos = [lat, lng];
+                marker.setLatLng(pos);
+
+                let targetAng = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]) * 180 / Math.PI;
+                let delta = ((targetAng - state.ang + 540) % 360) - 180;
+                state.ang += delta * 0.1;
+                
+                const node = document.getElementById(domId);
+                if (node) node.style.transform = `rotate(${state.ang}deg)`;
+                
+                return pos;
+            }
+
+            function animate() {
+                const pos1 = processTick(path1, st1, markerCar1, 'carBody1');
+                const pos2 = processTick(path2, st2, markerCar2, 'carBody2');
+
+                if(trackedEntity === 'car1') map.panTo(pos1, { animate: false });
+                if(trackedEntity === 'car2') map.panTo(pos2, { animate: false });
+
+                requestAnimationFrame(animate);
+            }
+            requestAnimationFrame(animate);
+
+            // 7. Dynamic Pothole Spawning
+            let dc1 = 0, dc2 = 0;
+            setInterval(() => {
+                dc1++; dc2++;
+                if(dc1 > 5) { dc1 = 0; spawnAnomaly(markerCar1.getLatLng()); }
+                if(dc2 > 8) { dc2 = 0; spawnAnomaly(markerCar2.getLatLng()); }
+            }, 1000);
+
+            function spawnAnomaly(pos) {
+                const r = Math.random();
+                let color, lvl, dp, wd, tagBg, tagColor;
+
+                if (r > 0.4) { 
+                    color = "var(--warning-yellow)"; lvl = "Medium Surface Crack"; dp = (Math.random() * 4 + 2).toFixed(1) + " cm"; wd = (Math.random() * 20 + 10).toFixed(1) + " cm";
+                    tagBg = "rgba(255, 170, 0, 0.15)"; tagColor = "var(--warning-yellow)";
+                } else { 
+                    color = "var(--danger-red)"; lvl = "CRITICAL DEPRESSION"; dp = (Math.random() * 8 + 6).toFixed(1) + " cm"; wd = (Math.random() * 60 + 40).toFixed(1) + " cm";
+                    tagBg = "rgba(255, 59, 92, 0.15)"; tagColor = "var(--danger-red)";
+                }
+
+                const anomaly = L.circleMarker(pos, { radius: 7, fillColor: color, color: '#fff', weight: 1.5, opacity: 1, fillOpacity: 0.8, className: 'interactive-dot' }).addTo(map);
+                
+                // Click Event to populate Dashboard
+                anomaly.on('click', () => {
+                    const card = document.getElementById('defect-card');
+                    card.style.borderTopColor = color;
+                    card.style.boxShadow = `0 15px 50px rgba(0,0,0,0.8), inset 0 0 30px ${tagBg}`;
+
+                    const tag = document.getElementById('status-tag');
+                    tag.innerHTML = lvl.includes("CRITICAL") ? "⚠ PRIORITY ALERT" : "⛯ DATA LOGGED";
+                    tag.style.background = tagBg;
+                    tag.style.color = tagColor;
+                    tag.style.borderColor = color;
+
+                    document.getElementById('detLevel').innerText = lvl;
+                    document.getElementById('detLevel').style.color = color;
+                    
+                    document.getElementById('detTime').innerText = "DETECTED: " + new Date().toLocaleTimeString();
+                    document.getElementById('detCoords').innerText = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+                    document.getElementById('detDepth').innerText = dp;
+                    document.getElementById('detDepth').style.color = color;
+                    document.getElementById('detWidth').innerText = wd;
+
+                    const btn = document.getElementById('btn-deploy');
+                    btn.className = "btn-deploy ready"; // Reset to ready state
+                    btn.disabled = false;
+                    btn.innerText = "AUTHORIZE DISPATCH COMMAND";
+
+                    // Disable active tracking and fly to defect
+                    document.getElementById('btnTrackLoc').classList.remove('active');
+                    document.getElementById('btnTrackCar1').classList.remove('active');
+                    document.getElementById('btnTrackCar2').classList.remove('active');
+                    trackedEntity = null; 
+                    
+                    // Pan map to center the defect on the left side of the screen (avoiding the right panel)
+                    const offsetLng = pos.lng - 0.005; // Shift center right to push marker left
+                    map.flyTo([pos.lat, offsetLng], 16, { animate: true, duration: 1 });
+                });
+            }
+        }
+    </script>
+</body>
+</html>
